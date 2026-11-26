@@ -52,7 +52,24 @@ try {
   await inserir('Recusada', [participante(ana, 'RECUSADA')]);
   await inserir('Só outra pessoa', [participante(outra)]);
   await inserir('Futura', [participante(ana)], { inicio: new Date(Date.now() + 86400000) });
-  const servico = new RelatoriosService(R, U);
+  // Apenas vínculos aprovados e organizações aprovadas entram na fotografia atual.
+  await O.collection.updateOne({ _id: organizacao }, { $set: { status: 'APROVADA', membros: [
+    { usuario_id: ana._id, papel: 'ADMIN', status: 'APROVADO' },
+    { usuario_id: outra._id, papel: 'MEMBRO', status: 'APROVADO' },
+  ] } });
+  await C.collection.updateOne({ _id: comissao }, { $set: { ativo: true, membros: [{ usuario_id: ana._id, papel: 'RESPONSAVEL' }] } });
+  await O.collection.insertMany([
+    { codigo_acesso: 'TESTECONVI', nome: 'Convite não aceito', status: 'APROVADA', membros: [{ usuario_id: ana._id, status: 'CONVIDADO', papel: 'MEMBRO' }] },
+    { codigo_acesso: 'TESTEPENDE', nome: 'Aprovação de outra pessoa', status: 'APROVADA', membros: [{ usuario_id: ana._id, status: 'PENDENTE', papel: 'MEMBRO' }, { usuario_id: outra._id, status: 'APROVADO', papel: 'MEMBRO' }] },
+    { codigo_acesso: 'TESTEREVOG', nome: 'Revogada', status: 'REVOGADA', membros: [{ usuario_id: ana._id, status: 'APROVADO', papel: 'MEMBRO' }] },
+  ]);
+  await C.collection.insertMany([
+    { nome: 'Inativa', ativo: false, organizacao_id: organizacao, membros: [{ usuario_id: ana._id, papel: 'MEMBRO' }] },
+    { nome: 'Outra pessoa', ativo: true, organizacao_id: organizacao, membros: [{ usuario_id: outra._id, papel: 'RESPONSAVEL' }] },
+    { nome: 'Organização inacessível', ativo: true, organizacao_id: new mongoose.Types.ObjectId(), membros: [{ usuario_id: ana._id, papel: 'RESPONSAVEL' }] },
+    { nome: 'Vínculo legado', ativo: true, organizacao_id: organizacao.toString(), membros: [{ usuario_id: ana.id, papel: 'MEMBRO' }] },
+  ]);
+  const servico = new RelatoriosService(R, U, O, C);
   const jwt = new JwtService({ secret: randomUUID() });
   const chave = randomUUID();
   const modulo = await Test.createTestingModule({
@@ -74,15 +91,21 @@ try {
   await http.get('/relatorios/individual').set('X-API-Key', chave).auth(await jwt.signAsync({ sub: admin.id }), { type: 'bearer' }).expect(403);
   const resultado = await get().expect(200);
   assert.equal(resultado.body.usuario.email, ana.email);
+  assert.equal(resultado.body.vinculos.organizacoes.length, 1);
+  assert.equal(resultado.body.vinculos.organizacoes[0].papel, 'ADMIN');
+  assert.deepEqual(resultado.body.vinculos.comissoes.map(c => c.nome), ['Comissão de teste', 'Vínculo legado']);
+  assert.ok(!JSON.stringify(resultado.body.vinculos).includes(outra.id));
   assert.deepEqual(resultado.body.resumo, { reunioes: 4, minutos_registrados: 85, registros_sem_duracao: 2 });
   assert.deepEqual(resultado.body.reunioes.map(r => r.titulo), ['Confirmada', 'Sem saída', 'Horário inválido antigo', 'Referência antiga']);
   assert.equal(resultado.body.reunioes[0].comissao, 'Comissão de teste');
   assert.equal(resultado.body.reunioes[0].organizacao, 'Organização de teste');
   assert.equal(resultado.body.reunioes[1].saida, null);
+  assert.equal(resultado.body.reunioes[0].saida_automatica, false);
   assert.ok(resultado.body.reunioes.every(r => !('participantes' in r) && !('ata' in r)));
   assert.ok(!JSON.stringify(resultado.body).includes(outra.email));
   const filtrado = await get({ de: data(0).toISOString(), ate: data(1).toISOString() }).expect(200);
   assert.deepEqual(filtrado.body.reunioes.map(r => r.reuniao_id), [normal.id]);
+  assert.deepEqual(filtrado.body.vinculos, resultado.body.vinculos);
   const limite = await get({ ate: data(0).toISOString() }).expect(200);
   assert.equal(limite.body.reunioes.length, 3);
   await get({ de: 'errada' }).expect(400);
@@ -92,6 +115,37 @@ try {
   assert.equal(tentativa.body.usuario.email, ana.email);
   const semRegistros = await http.get('/relatorios/individual').set('X-API-Key', chave).auth(await jwt.signAsync({ sub: vazio.id }), { type: 'bearer' }).expect(200);
   assert.equal(semRegistros.body.resumo.reunioes, 0);
+  assert.deepEqual(semRegistros.body.vinculos, { organizacoes: [], comissoes: [] });
+  const orgSemReunioes = new mongoose.Types.ObjectId();
+  await O.collection.insertOne({ _id: orgSemReunioes, codigo_acesso: 'TESTEVAZIO', nome: 'Sem reuniões', status: 'APROVADA', membros: [{ usuario_id: vazio.id, status: 'APROVADO', papel: 'MEMBRO' }] });
+  await C.collection.insertOne({ nome: 'Comissão sem reuniões', organizacao_id: orgSemReunioes, ativo: true, membros: [{ usuario_id: vazio._id, papel: 'RESPONSAVEL' }] });
+  const apenasVinculos = await http.get('/relatorios/individual').set('X-API-Key', chave).auth(await jwt.signAsync({ sub: vazio.id }), { type: 'bearer' }).expect(200);
+  assert.equal(apenasVinculos.body.resumo.reunioes, 0);
+  assert.equal(apenasVinculos.body.vinculos.organizacoes.length, 1);
+  assert.equal(apenasVinculos.body.vinculos.comissoes.length, 1);
+  // Novos cenários da integração com a homolog de 26/11: origem da saída e limites.
+  await R.updateOne({ _id: normal._id }, { $set: { 'participantes.0.presenca.saida_automatica': true } });
+  const automatico = await get().expect(200);
+  assert.equal(automatico.body.reunioes[0].saida_automatica, true);
+  assert.equal(automatico.body.reunioes[0].minutos, 75);
+  const futura = await inserir('Saída futura inválida', [participante(ana, 'CONFIRMADA', new Date(Date.now() + 86400000))]);
+  const comFuturo = await get().expect(200);
+  assert.equal(comFuturo.body.reunioes.find(r => r.reuniao_id === futura.id).minutos, null);
+  await R.deleteOne({ _id: futura._id });
+  for (const valor of ['', '2026-02-30', 'abc', '2026-13-01']) await get({ de: valor }).expect(400);
+  await http.get('/relatorios/individual').set('X-API-Key', 'chave-errada').auth(token, { type: 'bearer' }).expect(401);
+  await http.get('/relatorios/individual').set('X-API-Key', chave).auth('token-invalido', { type: 'bearer' }).expect(401);
+  await http.get('/relatorios/individual').set('X-API-Key', chave).auth(await jwt.signAsync({ sub: ana.id }, { expiresIn: -1 }), { type: 'bearer' }).expect(401);
+  await http.get('/relatorios/individual').set('X-API-Key', chave).auth(await jwt.signAsync({ sub: new mongoose.Types.ObjectId().toString() }), { type: 'bearer' }).expect(401);
+  // Requisições concorrentes não devem misturar dados de usuários.
+  const concorrentes = await Promise.all(Array.from({ length: 12 }, (_, i) => http.get('/relatorios/individual').set('X-API-Key', chave).auth(i % 2 ? token : jwt.sign({ sub: vazio.id }), { type: 'bearer' }).expect(200)));
+  concorrentes.forEach((res, i) => assert.equal(res.body.usuario.email, i % 2 ? ana.email : vazio.email));
+  assert.equal((await get({ de: new Date(Date.now() + 86400000).toISOString() }).expect(200)).body.reunioes.length, 0);
+  // Revogar o vínculo atual não apaga participações históricas.
+  await O.collection.updateOne({ _id: organizacao }, { $set: { 'membros.0.status': 'REJEITADO' } });
+  const revogado = await get().expect(200);
+  assert.equal(revogado.body.reunioes.length, 4);
+  assert.deepEqual(revogado.body.vinculos, { organizacoes: [], comissoes: [] });
   await C.deleteOne({ _id: comissao });
   const semComissao = await get().expect(200);
   assert.equal(semComissao.body.reunioes[0].comissao, 'Comissão indisponível');
