@@ -376,4 +376,39 @@ describe('Atas e relatório de presença', () => {
       saida: null,
     });
   });
+
+  it('registra a saída automática no término de quem entrou e não saiu', async () => {
+    const { service, reunioes, reuniao } = preparar();
+    const agora = new Date('2026-01-01T12:00Z');
+    const atualizacao = Object.assign(reunioes, {
+      find: vi.fn(() => consulta([{ _id: id, fim: reuniao.fim }])),
+      updateOne: vi.fn(() => consulta({ modifiedCount: 1 })),
+    });
+    await expect(service.registrarSaidasAutomaticas(agora)).resolves.toBe(1);
+    const busca = (atualizacao.find.mock.calls[0] as unknown[])[0] as Record<string, any>;
+    expect(busca.fim).toEqual({ $lte: agora });
+    expect(busca.participantes.$elemMatch).toMatchObject({
+      'presenca.saida': { $exists: false },
+      'presenca.situacao': { $ne: 'RECUSADA' },
+    });
+    const [filtro, mudanca, opcoes] = atualizacao.updateOne.mock.calls[0] as unknown as [
+      Record<string, any>,
+      Record<string, any>,
+      Record<string, any>,
+    ];
+    expect(filtro).toMatchObject({ _id: id, fim: reuniao.fim });
+    expect(mudanca.$set).toEqual({
+      'participantes.$[pessoa].presenca.saida': reuniao.fim,
+      'participantes.$[pessoa].presenca.saida_automatica': true,
+    });
+    expect(opcoes.arrayFilters[0]).toMatchObject({ 'pessoa.presenca.saida': { $exists: false } });
+  });
+
+  it('marca na lista de presença a saída registrada automaticamente', async () => {
+    const { service, reuniao } = preparar();
+    reuniao.participantes[1].presenca.saida_automatica = true;
+    const lista = await service.gerarListaPresenca(id.toString(), autor.toString());
+    expect(lista.participantes[0].saida_automatica).toBe(false);
+    expect(lista.participantes[1].saida_automatica).toBe(true);
+  });
 });

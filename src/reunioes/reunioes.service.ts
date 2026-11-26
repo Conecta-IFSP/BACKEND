@@ -3,7 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { once } from 'node:events';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -69,7 +72,10 @@ function anoEmSaoPaulo(data: Date) {
 }
 
 @Injectable()
-export class ReunioesService {
+export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly registro = new Logger(ReunioesService.name);
+  private relogioSaidas?: NodeJS.Timeout;
+
   constructor(
     @InjectModel(Reuniao.name)
     private readonly reuniaoModel: Model<ReuniaoDocument>,
@@ -84,6 +90,66 @@ export class ReunioesService {
     @InjectModel(Contador.name)
     private readonly contadorModel: Model<ContadorDocument>,
   ) {}
+
+  async onApplicationBootstrap() {
+    await this.tentarSaidasAutomaticas();
+    this.relogioSaidas = setInterval(() => void this.tentarSaidasAutomaticas(), 60_000);
+    this.relogioSaidas.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.relogioSaidas);
+  }
+
+  private async tentarSaidasAutomaticas() {
+    try {
+      await this.registrarSaidasAutomaticas();
+    } catch {
+      this.registro.warn('Não foi possível registrar as saídas automáticas');
+    }
+  }
+
+  async registrarSaidasAutomaticas(agora = new Date()) {
+    const presencaAberta = {
+      'presenca.entrada': { $exists: true },
+      'presenca.saida': { $exists: false },
+      'presenca.situacao': { $ne: SituacaoPresenca.RECUSADA },
+    };
+    const ataAberta = [{ ata: { $exists: false } }, { 'ata.situacao': SituacaoAta.RASCUNHO }];
+    const reunioes = await this.reuniaoModel
+      .find({
+        situacao: SituacaoReuniao.AGENDADA,
+        fim: { $lte: agora },
+        $or: ataAberta,
+        participantes: { $elemMatch: presencaAberta },
+      })
+      .select('fim')
+      .exec();
+    for (const reuniao of reunioes) {
+      await this.reuniaoModel
+        .updateOne(
+          { _id: reuniao._id, fim: reuniao.fim, $or: ataAberta },
+          {
+            $set: {
+              'participantes.$[pessoa].presenca.saida': reuniao.fim,
+              'participantes.$[pessoa].presenca.saida_automatica': true,
+            },
+            $inc: { presencas_revisao: 1 },
+          },
+          {
+            arrayFilters: [
+              {
+                'pessoa.presenca.entrada': { $exists: true },
+                'pessoa.presenca.saida': { $exists: false },
+                'pessoa.presenca.situacao': { $ne: SituacaoPresenca.RECUSADA },
+              },
+            ],
+          },
+        )
+        .exec();
+    }
+    return reunioes.length;
+  }
 
   private arquivos() {
     return new mongo.GridFSBucket(this.conexao.db!, { bucketName: 'anexos' });
@@ -921,6 +987,7 @@ export class ReunioesService {
         situacao: p.presenca?.situacao ?? 'SEM_REGISTRO',
         entrada: p.presenca?.entrada ?? null,
         saida: p.presenca?.saida ?? null,
+        saida_automatica: Boolean(p.presenca?.saida_automatica),
         minutos: p.presenca?.saida
           ? Math.max(
               0,

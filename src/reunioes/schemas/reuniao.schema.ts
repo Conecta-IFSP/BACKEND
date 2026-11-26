@@ -39,6 +39,9 @@ export class Presenca {
   @Prop()
   saida?: Date;
 
+  @Prop()
+  saida_automatica?: boolean;
+
   @Prop({
     type: String,
     enum: SituacaoPresenca,
