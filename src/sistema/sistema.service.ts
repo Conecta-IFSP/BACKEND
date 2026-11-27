@@ -91,6 +91,7 @@ export class SistemaService {
       this.conexao.db!.collection('anexos.chunks').deleteMany({}),
       // Numeração das atas por comissão e ano.
       this.conexao.db!.collection('contadores').deleteMany({}),
+      this.conexao.db!.collection('notificacoes').deleteMany({}),
     ]);
 
     return { status: 'sistema_resetado', resetado_em: new Date() };
