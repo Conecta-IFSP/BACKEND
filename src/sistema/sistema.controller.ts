@@ -4,7 +4,6 @@ import { JwtAuthGuard, type RequisicaoAutenticada } from '../auth/jwt-auth.guard
 import { AdminSistemaGuard } from '../auth/admin-sistema.guard.js';
 import { ResetarSistemaDto } from './dto/resetar-sistema.dto.js';
 import { SistemaService } from './sistema.service.js';
-import { ResetSistemaDto } from './dto/reset-sistema.dto.js';
 
 @UseGuards(JwtAuthGuard, AdminSistemaGuard)
 @Controller('sistema')
