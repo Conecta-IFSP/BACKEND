@@ -219,12 +219,7 @@ export class ReunioesController {
     @Body() dto: VotarDto,
     @Req() req: RequisicaoAutenticada,
   ) {
-    return this.reunioesService.votar(
-      id,
-      votacaoId,
-      dto.opcao,
-      req.usuario.sub,
-    );
+    return this.reunioesService.votar(id, votacaoId, dto, req.usuario.sub);
   }
 
   @Post(':id/votacoes/:votacaoId/encerrar')

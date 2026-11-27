@@ -28,6 +28,7 @@ import {
 } from '../usuarios/schemas/usuario.schema.js';
 import {
   DecisaoAta,
+  ModoVotacao,
   OrigemPresenca,
   RespostaConvite,
   Reuniao,
@@ -36,12 +37,13 @@ import {
   SituacaoPresenca,
   SituacaoReuniao,
   SituacaoVotacao,
+  TipoVoto,
 } from './schemas/reuniao.schema.js';
-import type { Ata, AvaliacaoAta, Votacao } from './schemas/reuniao.schema.js';
+import type { Ata, AvaliacaoAta, Votacao, Voto } from './schemas/reuniao.schema.js';
 import { Contador, ContadorDocument } from './schemas/contador.schema.js';
 import { CreateReuniaoDto } from './dto/create-reuniao.dto.js';
 import { UpdateReuniaoDto } from './dto/update-reuniao.dto.js';
-import { AbrirVotacaoDto } from './dto/votacao.dto.js';
+import { AbrirVotacaoDto, VotarDto } from './dto/votacao.dto.js';
 import {
   EnviarAtaDto,
   ReprovarAtaDto,
@@ -303,37 +305,73 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
       typeof reuniao.toObject === 'function' ? reuniao.toObject() : reuniao
     ) as Reuniao & { _id: Types.ObjectId };
     const { acesso_presenca: _acesso, historico_presencas: _historico, ...publicos } = dados;
+    const nomes = new Map<string, string>();
+    for (const participante of dados.participantes ?? []) {
+      const usuario = participante.usuario_id as unknown as {
+        _id?: Types.ObjectId;
+        nome?: string;
+      } | null;
+      if (usuario?.nome) nomes.set(String(usuario._id), usuario.nome);
+    }
     return {
       ...publicos,
       votacoes: (dados.votacoes ?? []).map((votacao) =>
-        this.apresentarVotacao(votacao, dados.fim, usuarioId),
+        this.apresentarVotacao(votacao, dados.fim, usuarioId, nomes),
       ),
       sou_dono: dados.criada_por.toString() === usuarioId,
     };
   }
 
-  private apresentarVotacao(votacao: Votacao, fim: Date, usuarioId: string) {
+  private apresentarVotacao(
+    votacao: Votacao,
+    fim: Date,
+    usuarioId: string,
+    nomes: Map<string, string>,
+  ) {
     const expirou =
       votacao.situacao === SituacaoVotacao.ABERTA && fim <= new Date();
     const encerrada =
       votacao.situacao === SituacaoVotacao.ENCERRADA || expirou;
     const votos = votacao.votos ?? [];
+    const modo = votacao.modo ?? ModoVotacao.FECHADA;
+    const escolha = (voto: Voto) =>
+      (voto.tipo ?? TipoVoto.OPCAO) === TipoVoto.OPCAO
+        ? (voto.opcao ?? null)
+        : voto.tipo;
+    const contar = (tipo: TipoVoto) =>
+      votos.filter((voto) => voto.tipo === tipo).length;
     const meu = votos.find((voto) => voto.usuario_id.toString() === usuarioId);
     return {
       _id: votacao._id,
       titulo: votacao.titulo,
       descricao: votacao.descricao ?? '',
       opcoes: votacao.opcoes,
+      modo,
       situacao: encerrada ? SituacaoVotacao.ENCERRADA : SituacaoVotacao.ABERTA,
       aberta_em: votacao.aberta_em,
       encerrada_em: votacao.encerrada_em ?? (expirou ? fim : null),
       total_votos: votos.length,
-      meu_voto: meu ? meu.opcao : null,
+      meu_voto: meu ? escolha(meu) : null,
       resultado: encerrada
         ? votacao.opcoes.map(
-            (_, indice) => votos.filter((voto) => voto.opcao === indice).length,
+            (_, indice) =>
+              votos.filter((voto) => escolha(voto) === indice).length,
           )
         : null,
+      brancos: encerrada ? contar(TipoVoto.BRANCO) : null,
+      nulos: encerrada ? contar(TipoVoto.NULO) : null,
+      votos_nominais:
+        encerrada && modo === ModoVotacao.ABERTA
+          ? votos
+              .map((voto) => ({
+                usuario_id: voto.usuario_id,
+                nome:
+                  nomes.get(voto.usuario_id.toString()) ??
+                  'Usuário indisponível',
+                voto: escolha(voto),
+              }))
+              .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+          : null,
     };
   }
 
@@ -1099,6 +1137,7 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
               titulo: dto.titulo,
               descricao: dto.descricao ?? '',
               opcoes: dto.opcoes,
+              modo: dto.modo ?? ModoVotacao.FECHADA,
               situacao: SituacaoVotacao.ABERTA,
               aberta_por: new Types.ObjectId(usuarioId),
               aberta_em: agora,
@@ -1119,7 +1158,7 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
   async votar(
     id: string,
     votacaoId: string,
-    opcao: number,
+    voto: VotarDto,
     usuarioId: string,
   ) {
     const { reuniao, participante } = await this.carregar(id, usuarioId);
@@ -1128,7 +1167,12 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
     const agora = new Date();
     if (votacao.situacao !== SituacaoVotacao.ABERTA || reuniao.fim <= agora)
       throw new BadRequestException('Esta votação está encerrada');
-    if (opcao >= votacao.opcoes.length)
+    const tipo = voto.tipo ?? TipoVoto.OPCAO;
+    const opcao = voto.opcao;
+    if (
+      tipo === TipoVoto.OPCAO &&
+      (opcao === undefined || opcao >= votacao.opcoes.length)
+    )
       throw new BadRequestException('Opção de voto inválida');
     const presenca = participante.presenca;
     if (!presenca || presenca.situacao === SituacaoPresenca.RECUSADA)
@@ -1167,7 +1211,8 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
           $push: {
             'votacoes.$[votacao].votos': {
               usuario_id: usuario,
-              opcao,
+              tipo,
+              ...(tipo === TipoVoto.OPCAO ? { opcao } : {}),
               votado_em: agora,
             },
           },

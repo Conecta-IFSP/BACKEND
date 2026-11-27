@@ -31,6 +31,17 @@ export enum SituacaoVotacao {
   ENCERRADA = 'ENCERRADA',
 }
 
+export enum ModoVotacao {
+  ABERTA = 'ABERTA',
+  FECHADA = 'FECHADA',
+}
+
+export enum TipoVoto {
+  OPCAO = 'OPCAO',
+  BRANCO = 'BRANCO',
+  NULO = 'NULO',
+}
+
 @Schema({ _id: false })
 export class Presenca {
   @Prop({ required: true })
@@ -166,8 +177,11 @@ export class Voto {
   @Prop({ type: Types.ObjectId, ref: 'Usuario', required: true })
   usuario_id: Types.ObjectId;
 
-  @Prop({ required: true, min: 0 })
-  opcao: number;
+  @Prop({ type: String, enum: TipoVoto, default: TipoVoto.OPCAO })
+  tipo: TipoVoto;
+
+  @Prop({ min: 0 })
+  opcao?: number;
 
   @Prop({ required: true })
   votado_em: Date;
@@ -187,6 +201,9 @@ export class Votacao {
 
   @Prop({ type: [String], required: true })
   opcoes: string[];
+
+  @Prop({ type: String, enum: ModoVotacao, default: ModoVotacao.FECHADA })
+  modo: ModoVotacao;
 
   @Prop({
     type: String,

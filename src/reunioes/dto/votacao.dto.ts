@@ -3,13 +3,16 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
+import { ModoVotacao, TipoVoto } from '../schemas/reuniao.schema.js';
 
 const aparar = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -39,10 +42,19 @@ export class AbrirVotacaoDto {
   @MinLength(1, { each: true, message: 'Preencha todas as opções de voto' })
   @MaxLength(80, { each: true, message: 'Cada opção deve ter até 80 caracteres' })
   opcoes: string[];
+
+  @IsOptional()
+  @IsEnum(ModoVotacao, { message: 'Escolha se a votação é aberta ou fechada' })
+  modo?: ModoVotacao;
 }
 
 export class VotarDto {
+  @IsOptional()
+  @IsEnum(TipoVoto, { message: 'Tipo de voto inválido' })
+  tipo?: TipoVoto;
+
+  @ValidateIf((dto: VotarDto) => !dto.tipo || dto.tipo === TipoVoto.OPCAO)
   @IsInt({ message: 'Escolha uma opção de voto' })
   @Min(0, { message: 'Escolha uma opção de voto' })
-  opcao: number;
+  opcao?: number;
 }
