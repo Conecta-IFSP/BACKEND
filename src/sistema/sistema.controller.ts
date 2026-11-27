@@ -1,7 +1,8 @@
-import { Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 
-import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
+import { JwtAuthGuard, type RequisicaoAutenticada } from '../auth/jwt-auth.guard.js';
 import { AdminSistemaGuard } from '../auth/admin-sistema.guard.js';
+import { ResetarSistemaDto } from './dto/resetar-sistema.dto.js';
 import { SistemaService } from './sistema.service.js';
 
 @UseGuards(JwtAuthGuard, AdminSistemaGuard)
@@ -14,14 +15,19 @@ export class SistemaController {
     return this.sistemaService.status();
   }
 
+  @Get('sobre')
+  sobre() {
+    return this.sistemaService.sobre();
+  }
+
   @Get('relatorios')
   relatorios() {
     return this.sistemaService.relatorios();
   }
 
   @Post('reset')
-  reset() {
-    return this.sistemaService.reset();
+  reset(@Req() requisicao: RequisicaoAutenticada, @Body() dto: ResetarSistemaDto) {
+    return this.sistemaService.reset(requisicao.usuario.sub, dto.senha);
   }
 
   @Post('popular-teste')
