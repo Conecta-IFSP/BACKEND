@@ -8,6 +8,7 @@ import {
 } from 'class-validator';
 
 import { TemaUsuario, TipoUsuario } from '../schemas/usuario.schema.js';
+import { SenhaForte } from './senha-forte.js';
 
 export class UpdateUsuarioDto {
   @IsOptional()
@@ -22,6 +23,7 @@ export class UpdateUsuarioDto {
   @IsOptional()
   @IsString({ message: 'Informe a senha' })
   @MinLength(8, { message: 'A senha deve ter pelo menos 8 caracteres' })
+  @SenhaForte()
   senha?: string;
 
   @IsOptional()
