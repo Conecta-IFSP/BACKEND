@@ -74,7 +74,7 @@ function anoEmSaoPaulo(data: Date) {
 @Injectable()
 export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly registro = new Logger(ReunioesService.name);
-  private relogioSaidas?: NodeJS.Timeout;
+  private relogioRotinas?: NodeJS.Timeout;
 
   constructor(
     @InjectModel(Reuniao.name)
@@ -92,21 +92,62 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
   ) {}
 
   async onApplicationBootstrap() {
-    await this.tentarSaidasAutomaticas();
-    this.relogioSaidas = setInterval(() => void this.tentarSaidasAutomaticas(), 60_000);
-    this.relogioSaidas.unref();
+    await this.executarRotinas();
+    this.relogioRotinas = setInterval(() => void this.executarRotinas(), 60_000);
+    this.relogioRotinas.unref();
   }
 
   onModuleDestroy() {
-    clearInterval(this.relogioSaidas);
+    clearInterval(this.relogioRotinas);
   }
 
-  private async tentarSaidasAutomaticas() {
+  private async executarRotinas() {
     try {
       await this.registrarSaidasAutomaticas();
     } catch {
       this.registro.warn('Não foi possível registrar as saídas automáticas');
     }
+    try {
+      await this.aprovarAtasVencidas();
+    } catch {
+      this.registro.warn('Não foi possível aprovar as atas com prazo encerrado');
+    }
+  }
+
+  async aprovarAtasVencidas(agora = new Date()) {
+    const reunioes = await this.reuniaoModel
+      .find({
+        situacao: SituacaoReuniao.AGENDADA,
+        'ata.situacao': SituacaoAta.EM_APROVACAO,
+        'ata.prazo': { $lte: agora },
+      })
+      .exec();
+    for (const reuniao of reunioes) {
+      const ata = comoObjeto(reuniao.ata!);
+      const avaliaram = new Set(ata.avaliacoes.map((item) => item.usuario_id.toString()));
+      const vencida: Ata = {
+        ...ata,
+        atualizada_em: ata.prazo!,
+        avaliacoes: [
+          ...ata.avaliacoes,
+          ...ata.aprovadores
+            .filter((pessoa) => !avaliaram.has(pessoa.toString()))
+            .map((usuario_id) => ({
+              usuario_id,
+              decisao: DecisaoAta.APROVADA,
+              em: ata.prazo!,
+              automatica: true,
+            })),
+        ],
+      };
+      await this.reuniaoModel
+        .updateOne(
+          { _id: reuniao._id, situacao: SituacaoReuniao.AGENDADA, ata: reuniao.ata },
+          { $set: { ata: await this.concluirSeAprovada(reuniao, vencida) } },
+        )
+        .exec();
+    }
+    return reunioes.length;
   }
 
   async registrarSaidasAutomaticas(agora = new Date()) {
@@ -842,6 +883,8 @@ export class ReunioesService implements OnApplicationBootstrap, OnModuleDestroy 
     if (anterior) throw new BadRequestException('Você já avaliou esta ata');
     if (ata.situacao !== SituacaoAta.EM_APROVACAO)
       throw new BadRequestException('A ata não está em aprovação');
+    if (ata.prazo && ata.prazo <= new Date())
+      throw new BadRequestException('O prazo para avaliar esta ata terminou');
     if (avaliacao.trecho && !ata.conteudo.includes(avaliacao.trecho))
       throw new BadRequestException('O trecho não faz parte da ata');
     const agora = new Date();

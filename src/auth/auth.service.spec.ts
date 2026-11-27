@@ -364,3 +364,42 @@ describe('Login com Google', () => {
       .rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('E-mails assíncronos', () => {
+  function preparar(sendMail: ReturnType<typeof vi.fn>) {
+    const usuario = { _id: 'u1', nome: 'Ana', email: 'ana@teste.local', email_verificado: false, save: vi.fn() };
+    const model = {
+      findById: vi.fn(() => ({ exec: vi.fn().mockResolvedValue(usuario) })),
+      findOne: vi.fn((filtro: { ativo?: boolean }) => ({ exec: vi.fn().mockResolvedValue(filtro.ativo ? usuario : null) })),
+      deleteOne: vi.fn(() => ({ exec: vi.fn().mockResolvedValue({ deletedCount: 1 }) })),
+    };
+    const service = new AuthService(
+      model as unknown as Model<UsuarioDocument>,
+      {} as JwtService,
+      { get: vi.fn() } as unknown as ConfigService,
+    );
+    Object.assign(service, { transportador: { sendMail } });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    return { service, model };
+  }
+
+  it('responde sem esperar o envio do e-mail terminar', async () => {
+    const sendMail = vi.fn(() => new Promise(() => undefined));
+    const { service } = preparar(sendMail);
+    await expect(service.solicitarRecuperacao({ email: 'ana@teste.local' })).resolves.toHaveProperty('mensagem');
+    await expect(service.solicitarAlteracaoEmail('u1', 'nova@teste.local')).resolves.toHaveProperty('mensagem');
+    await expect(service.enviarCodigoVerificacao('u1')).resolves.toBeUndefined();
+    expect(sendMail).toHaveBeenCalledTimes(3);
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@teste.local', from: expect.any(String) }));
+  });
+
+  it('descarta o cadastro não confirmado quando o e-mail de confirmação falha', async () => {
+    const sendMail = vi.fn().mockRejectedValue(new Error('SMTP indisponível'));
+    const { service, model } = preparar(sendMail);
+    await expect(service.enviarCodigoVerificacao('u1')).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(model.deleteOne).toHaveBeenCalledWith({ _id: 'u1', email_verificado: false }));
+    await expect(service.solicitarRecuperacao({ email: 'ana@teste.local' })).resolves.toHaveProperty('mensagem');
+    await new Promise((pronto) => setImmediate(pronto));
+    expect(model.deleteOne).toHaveBeenCalledTimes(1);
+  });
+});

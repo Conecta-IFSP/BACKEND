@@ -404,6 +404,55 @@ describe('Atas e relatório de presença', () => {
     expect(opcoes.arrayFilters[0]).toMatchObject({ 'pessoa.presenca.saida': { $exists: false } });
   });
 
+  it('aprova no fim do prazo a ata de quem não respondeu e numera', async () => {
+    const { service, reunioes, reuniao, emAprovacao, contadores } = preparar();
+    const prazo = new Date('2026-01-04T11:00Z');
+    const agora = new Date('2026-01-04T11:01Z');
+    reuniao.ata = { ...emAprovacao([aprovacao(autor)]), prazo };
+    const atualizacao = Object.assign(reunioes, {
+      find: vi.fn(() => consulta([reuniao])),
+      updateOne: vi.fn(() => consulta({ modifiedCount: 1 })),
+    });
+    await expect(service.aprovarAtasVencidas(agora)).resolves.toBe(1);
+    expect((atualizacao.find.mock.calls[0] as unknown[])[0]).toEqual({
+      situacao: 'AGENDADA',
+      'ata.situacao': 'EM_APROVACAO',
+      'ata.prazo': { $lte: agora },
+    });
+    const [filtro, mudanca] = atualizacao.updateOne.mock.calls[0] as unknown as [
+      Record<string, any>,
+      { $set: { ata: Record<string, any> } },
+    ];
+    expect(filtro).toMatchObject({ _id: id, situacao: 'AGENDADA', ata: reuniao.ata });
+    expect(mudanca.$set.ata).toMatchObject({
+      situacao: 'APROVADA',
+      aprovada_em: prazo,
+      numero: 7,
+      ano: 2026,
+    });
+    expect(mudanca.$set.ata.avaliacoes).toEqual([
+      expect.objectContaining({ usuario_id: autor, decisao: 'APROVADA' }),
+      { usuario_id: membro, decisao: 'APROVADA', em: prazo, automatica: true },
+    ]);
+    expect(mudanca.$set.ata.avaliacoes[0].automatica).toBeUndefined();
+    expect(contadores.findOneAndUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('recusa avaliar a ata depois do prazo', async () => {
+    const { service, reuniao, reunioes, emAprovacao } = preparar();
+    reuniao.ata = { ...emAprovacao([aprovacao(autor)]), prazo: new Date(Date.now() - 1000) };
+    await expect(
+      service.aprovarAta(id.toString(), 1, membro.toString()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.reprovarAta(id.toString(), { versao: 1 }, membro.toString()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(reunioes.findOneAndUpdate).not.toHaveBeenCalled();
+    reuniao.ata.prazo = new Date(Date.now() + 60000);
+    await service.aprovarAta(id.toString(), 1, membro.toString());
+    expect(reunioes.findOneAndUpdate).toHaveBeenCalled();
+  });
+
   it('marca na lista de presença a saída registrada automaticamente', async () => {
     const { service, reuniao } = preparar();
     reuniao.participantes[1].presenca.saida_automatica = true;

@@ -9,6 +9,7 @@ export type UsuarioAutenticado = {
   sub: string;
   email: string;
   tipo: TipoUsuario;
+  iat?: number;
 };
 
 export type RequisicaoAutenticada = Request & {
@@ -42,6 +43,9 @@ export class JwtAuthGuard implements CanActivate {
     const usuario = await this.usuarios.findOne({ _id: requisicao.usuario.sub, ativo: true }).exec();
     if (!usuario) {
       throw new UnauthorizedException('Conta inexistente ou desativada');
+    }
+    if (usuario.senha_alterada_em && (requisicao.usuario.iat ?? 0) < Math.floor(usuario.senha_alterada_em.getTime() / 1000)) {
+      throw new UnauthorizedException('A senha foi alterada. Entre novamente.');
     }
     requisicao.usuario.tipo = usuario.tipo;
     requisicao.usuario.email = usuario.email;

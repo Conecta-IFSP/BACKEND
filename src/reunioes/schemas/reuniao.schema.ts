@@ -111,6 +111,9 @@ export class AvaliacaoAta {
 
   @Prop({ required: true })
   em: Date;
+
+  @Prop()
+  automatica?: boolean;
 }
 export const AvaliacaoAtaSchema = SchemaFactory.createForClass(AvaliacaoAta);
 

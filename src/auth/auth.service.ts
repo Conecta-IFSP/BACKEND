@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { InjectModel } from '@nestjs/mongoose';
@@ -8,7 +8,7 @@ import { Model } from 'mongoose';
 
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'node:crypto';
-import nodemailer, { type Transporter } from 'nodemailer';
+import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
 
 import {
   Usuario,
@@ -29,6 +29,7 @@ const CARACTERES_CODIGO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 @Injectable()
 export class AuthService {
+  private readonly registro = new Logger(AuthService.name);
   private transportador?: Transporter;
 
   constructor(
@@ -280,13 +281,15 @@ export class AuthService {
     usuario.verificacao_email_expira_em = new Date(Date.now() + DURACAO_CODIGO_VERIFICACAO_MS);
     await usuario.save();
 
-    await this.criarTransportador().sendMail({
-      from: this.configService.get<string>('MAIL_FROM') ?? 'Conecta+ <nao-responda@conectamais.local>',
-      to: usuario.email,
-      subject: 'Confirme seu cadastro no Conecta+',
-      text: `Olá, ${usuario.nome}. Seu código de confirmação é ${codigo}. Ele expira em 30 minutos.`,
-      html: `<p>Olá, ${usuario.nome}.</p><p>Use este código para finalizar seu cadastro:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${codigo.slice(0, 3)}-${codigo.slice(3)}</p><p>O código expira em 30 minutos.</p>`,
-    });
+    this.enviarEmail(
+      {
+        to: usuario.email,
+        subject: 'Confirme seu cadastro no Conecta+',
+        text: `Olá, ${usuario.nome}. Seu código de confirmação é ${codigo}. Ele expira em 30 minutos.`,
+        html: `<p>Olá, ${usuario.nome}.</p><p>Use este código para finalizar seu cadastro:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${codigo.slice(0, 3)}-${codigo.slice(3)}</p><p>O código expira em 30 minutos.</p>`,
+      },
+      () => this.usuarioModel.deleteOne({ _id: usuario._id, email_verificado: false }).exec(),
+    );
     if (!this.smtpConfigurado()) console.log(`[desenvolvimento] Código de verificação para ${usuario.email}: ${codigo.slice(0, 3)}-${codigo.slice(3)}`);
   }
 
@@ -328,8 +331,7 @@ export class AuthService {
     usuario.email_pendente_expira_em = new Date(Date.now() + DURACAO_CODIGO_VERIFICACAO_MS);
     await usuario.save();
 
-    await this.criarTransportador().sendMail({
-      from: this.configService.get<string>('MAIL_FROM') ?? 'Conecta+ <nao-responda@conectamais.local>',
+    this.enviarEmail({
       to: email,
       subject: 'Confirme a alteração do seu e-mail no Conecta+',
       text: `Seu código de confirmação é ${codigo.slice(0, 3)}-${codigo.slice(3)}. Ele expira em 30 minutos.`,
@@ -391,8 +393,7 @@ export class AuthService {
     usuario.reset_senha_expira_em = new Date(Date.now() + DURACAO_TOKEN_RECUPERACAO_MS);
     await usuario.save();
 
-    await this.criarTransportador().sendMail({
-      from: this.configService.get<string>('MAIL_FROM') ?? 'Conecta+ <nao-responda@conectamais.local>',
+    this.enviarEmail({
       to: usuario.email,
       subject: 'Recuperação de conta do Conecta+',
       text: `Olá, ${usuario.nome}. Seu código de recuperação é ${codigo.slice(0, 3)}-${codigo.slice(3)}. Ele expira em 30 minutos.`,
@@ -444,6 +445,7 @@ export class AuthService {
     }
 
     usuario.senha_hash = await bcrypt.hash(redefinirSenhaDto.nova_senha, 10);
+    usuario.senha_alterada_em = new Date();
     usuario.reset_senha_token_hash = undefined;
     usuario.reset_senha_expira_em = undefined;
     await usuario.save();
@@ -453,6 +455,18 @@ export class AuthService {
 
   private hashToken(token: string) {
     return createHash('sha256').update(token).digest('hex');
+  }
+
+  private enviarEmail(mensagem: SendMailOptions, aoFalhar?: () => Promise<unknown>) {
+    void this.criarTransportador()
+      .sendMail({
+        from: this.configService.get<string>('MAIL_FROM') ?? 'Conecta+ <nao-responda@conectamais.local>',
+        ...mensagem,
+      })
+      .catch(async () => {
+        this.registro.warn('Não foi possível enviar o e-mail');
+        await aoFalhar?.().catch(() => undefined);
+      });
   }
 
   private smtpConfigurado() {

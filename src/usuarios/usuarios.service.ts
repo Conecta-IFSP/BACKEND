@@ -204,6 +204,7 @@ export class UsuariosService implements OnApplicationBootstrap {
     }
 
     usuario.senha_hash = await bcrypt.hash(alterarSenhaDto.nova_senha, 10);
+    usuario.senha_alterada_em = new Date();
     await usuario.save();
 
     return { mensagem: 'Senha alterada com sucesso' };
