@@ -445,6 +445,7 @@ export class AuthService {
     }
 
     usuario.senha_hash = await bcrypt.hash(redefinirSenhaDto.nova_senha, 10);
+    usuario.senha_alterada_em = new Date();
     usuario.reset_senha_token_hash = undefined;
     usuario.reset_senha_expira_em = undefined;
     await usuario.save();
@@ -456,7 +457,6 @@ export class AuthService {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  private smtpConfigurado() {
   private enviarEmail(mensagem: SendMailOptions, aoFalhar?: () => Promise<unknown>) {
     void this.criarTransportador()
       .sendMail({
@@ -469,6 +469,7 @@ export class AuthService {
       });
   }
 
+  private smtpConfigurado() {
     return Boolean(
       this.configService.get<string>('MAIL_HOST') &&
         this.configService.get<string>('MAIL_USER') &&

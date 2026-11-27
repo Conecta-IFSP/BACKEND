@@ -106,6 +106,9 @@ export class Usuario {
 
   @Prop({ select: false })
   avatar_url?: string;
+
+  @Prop()
+  senha_alterada_em?: Date;
 }
 
 export const UsuarioSchema = SchemaFactory.createForClass(Usuario);

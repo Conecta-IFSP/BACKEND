@@ -13,7 +13,7 @@ import { AdminSistemaGuard } from '../auth/admin-sistema.guard.js';
 describe('Permissões atuais com token antigo', () => {
   let app: INestApplication;
   let jwt: JwtService;
-  let conta: { ativo: boolean; tipo: TipoUsuario } | null;
+  let conta: { ativo: boolean; tipo: TipoUsuario; senha_alterada_em?: Date } | null;
   const id = '507f1f77bcf86cd799439011';
   const service = {
     criar: vi.fn().mockResolvedValue({ _id: id }),
@@ -81,5 +81,14 @@ describe('Permissões atuais com token antigo', () => {
     for (const token of ['invalido', jwt.sign({ sub: id }, { expiresIn: -1 }), jwt.sign({ sub: 'invalido' })]) {
       await request(app.getHttpServer()).get('/usuarios/me').auth(token, { type: 'bearer' }).expect(401);
     }
+  });
+
+  it('recusa o token emitido antes da última troca de senha', async () => {
+    const agora = Math.floor(Date.now() / 1000);
+    conta = { ativo: true, tipo: TipoUsuario.USUARIO, senha_alterada_em: new Date(agora * 1000) };
+    const antigo = jwt.sign({ sub: id, iat: agora - 60 });
+    const novo = jwt.sign({ sub: id, iat: agora });
+    await request(app.getHttpServer()).get('/usuarios/me').auth(antigo, { type: 'bearer' }).expect(401);
+    await request(app.getHttpServer()).get('/usuarios/me').auth(novo, { type: 'bearer' }).expect(200);
   });
 });
